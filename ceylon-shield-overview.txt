@@ -1,0 +1,235 @@
+CEYLON SHIELD - FULL PROJECT OVERVIEW
+======================================
+
+Event: MLH Campus Hack Days (SEUSL) 2026
+Problem: #05 - Protecting People from Online Scams
+Stack: Node.js + Express (Server) | Flutter Android (Client)
+Languages Supported: English | Sinhala | Tamil | Singlish
+
+
+1. PROJECT GOAL
+---------------
+A privacy-first, real-time scam protection app for Sri Lanka.
+It intercepts incoming SMS/WhatsApp notifications, runs hybrid
+URL forensics + Gemini AI multimodal analysis, and gives instant
+risk alerts - all in English and Sinhala.
+
+
+2. REPOSITORY STRUCTURE
+------------------------
+Ceylon_Sheild/
+├── server/                  <- Member A - Node.js + Express + Gemini API
+│   ├── server.js            <- Main Express server (3 routes)
+│   ├── services/
+│   │   ├── geminiService.js <- Gemini 2.5 Flash AI analysis
+│   │   └── urlForensics.js  <- URL extraction, redirect following, threat flags
+│   ├── scratch/
+│   │   ├── e2e_test.mjs     <- Quick end-to-end test script
+│   │   └── probe_models.mjs <- Gemini model availability probe
+│   ├── .env                 <- Secret (gitignored)
+│   ├── .env.example         <- Template for env vars
+│   └── package.json
+│
+├── client/                  <- Member B - Flutter Android App (not yet in repo)
+├── PROJECT_SPEC.md          <- Shared source of truth
+└── .gitignore
+
+
+3. TECH STACK
+--------------
+Runtime      : Node.js 18+ (native fetch)
+Framework    : Express v5.3.0
+AI Model     : Google Gemini Flash (via @google/genai ^3.6.1)
+File Upload  : Multer v2.5.0 (memory storage)
+CORS         : cors ^2.8.6
+Config       : dotenv ^18.0.10
+Client       : Flutter Android (Member B)
+
+
+4. ARCHITECTURE & DATA FLOW
+-----------------------------
+Flutter Client
+  |
+  |--- GET  /health               --> health check response
+  |--- POST /api/analyze-text     --> urlForensics.js + geminiService.js (parallel)
+  |--- POST /api/analyze-image    --> geminiService.js (analyzeScreenshot)
+
+For analyze-text:
+  1. urlForensics.js  -> Extract URLs -> Follow Redirects -> Flag Threats
+  2. geminiService.js -> Build prompt with forensics context -> Gemini Flash API
+  3. Both results merged into single JSON response
+
+NOTE: URL forensics and Gemini run in parallel for text analysis.
+      If Gemini is down, url_forensics is still returned (graceful degradation).
+
+
+5. API ENDPOINTS
+-----------------
+
+GET /health
+  - Liveness probe
+  - Response: { "status": "ok", "service": "Ceylon Shield API", "timestamp": "..." }
+
+---
+
+POST /api/analyze-text
+  - Analyze an SMS or WhatsApp text message
+  - Content-Type: application/json
+  - Request body:
+      {
+        "text": "Your parcel is held. Pay Rs.250 at http://slpost-track.xyz",
+        "sender": "+94711234567"
+      }
+  - Fields:
+      text   (string, REQUIRED) - raw message body
+      sender (string, optional) - sender phone number
+
+  - Response:
+      {
+        "url_forensics": {
+          "found_urls": ["http://slpost-track.xyz"],
+          "resolved_urls": [{ "original": "...", "final": "...", "changed": false }],
+          "flags": [{
+            "url": "http://slpost-track.xyz",
+            "reasons": ["Possible Sri Lankan brand typosquatting: keyword slpost..."]
+          }]
+        },
+        "gemini_analysis": {
+          "is_scam": true,
+          "risk_score": 92,
+          "scam_type": "phishing",
+          "reasons_en": ["Fake SL Post delivery notice", "Typosquatted domain"],
+          "reasons_si": ["...Sinhala..."],
+          "suggested_action_en": "Do not pay; delete this message immediately.",
+          "suggested_action_si": "...Sinhala..."
+        }
+      }
+
+---
+
+POST /api/analyze-image
+  - Analyze a screenshot image
+  - Content-Type: multipart/form-data
+  - Field: image (JPEG / PNG / WEBP / GIF, max 10 MB)
+
+  - Response:
+      {
+        "gemini_analysis": {
+          "is_scam": true,
+          "risk_score": 85,
+          "scam_type": "phishing",
+          "reasons_en": ["..."],
+          "reasons_si": ["..."],
+          "suggested_action_en": "...",
+          "suggested_action_si": "..."
+        }
+      }
+
+
+6. SERVICE DETAILS
+-------------------
+
+6.1 geminiService.js - AI Analysis
+  Primary model  : gemini-3.5-flash
+  Fallback chain : gemini-3.8-flash -> gemini-3.5-flash
+  Fallback trigger: HTTP 503 (model overloaded)
+  Output format  : Strict JSON (responseMimeType: application/json)
+  Languages      : English + Sinhala Unicode
+  Privacy        : Zero message logging
+
+  GeminiResult Schema:
+    {
+      "is_scam":             boolean,
+      "risk_score":          number (0-100),
+      "scam_type":           string,
+      "reasons_en":          string[],
+      "reasons_si":          string[],
+      "suggested_action_en": string,
+      "suggested_action_si": string
+    }
+
+  Risk Score Guide:
+    0  - 20  : Clearly safe
+    21 - 49  : Suspicious, needs caution
+    50 - 74  : Likely scam
+    75 - 100 : Definite scam
+
+  Scam Types:
+    phishing | lottery | impersonation | financial_fraud
+    malware  | romance_scam | job_scam | safe | unknown
+
+---
+
+6.2 urlForensics.js - URL Threat Detection
+  Pipeline: Raw Text -> Extract URLs -> Follow Redirects (max 3s) -> Flag Threats
+
+  Threat Checks:
+    Suspicious TLD     : .xyz .top .click .tk .gq .club
+    Brand Typosquatting: Keywords (slpost, boc, combank, sampath, dialog,
+                         peoplesbank, hnb, customs) found in non-official domain
+
+  Official SL Domain Whitelist:
+    slpost.gov.lk | boc.lk | combank.lk | sampath.lk | peoplesbank.lk
+    hnb.net | dialog.lk | mobitel.lk | gov.lk
+
+
+7. ENVIRONMENT VARIABLES
+--------------------------
+PORT=3000
+GEMINI_API_KEY=your_gemini_api_key_here
+
+NOTE: .env is gitignored. Copy .env.example -> .env and fill GEMINI_API_KEY.
+
+
+8. RUNNING THE SERVER
+----------------------
+cd "c:\Users\Prabath\Desktop\MLHProject\Ceylon_Sheild\server"
+npm install       (first time only)
+node server.js    (or: npm start)
+
+
+9. QUICK TEST SCRIPTS (scratch/)
+----------------------------------
+End-to-End Test:
+  node scratch/e2e_test.mjs
+  Tests a live scam SMS through the full URL forensics + Gemini pipeline.
+
+Probe Gemini Models:
+  node scratch/probe_models.mjs
+  Tests which Gemini model IDs are reachable with your API key.
+
+
+10. CURL TEST COMMANDS
+-----------------------
+# Health check
+curl http://localhost:3000/health
+
+# Text analysis (PowerShell)
+curl -X POST http://localhost:3000/api/analyze-text `
+  -H "Content-Type: application/json" `
+  -d '{"text":"Your parcel is held. Pay Rs.250 at http://slpost-track.xyz","sender":"+94711234567"}'
+
+# Image analysis (PowerShell)
+curl -X POST http://localhost:3000/api/analyze-image `
+  -F "image=@C:\path\to\screenshot.png"
+
+# Text analysis (CMD)
+curl -X POST http://localhost:3000/api/analyze-text -H "Content-Type: application/json" -d "{\"text\":\"Your parcel is held. Pay Rs.250 at http://slpost-track.xyz\",\"sender\":\"+94711234567\"}"
+
+
+11. SECURITY & PRIVACY DESIGN
+-------------------------------
+Zero persistence     : multer.memoryStorage() - images never touch disk
+No message logging   : No console.log of message content anywhere
+Input validation     : Empty text -> 400; wrong file type -> 400; file > 10MB -> 400
+Graceful degradation : Gemini down -> still returns url_forensics
+CORS                 : Open (all origins) for hackathon; restrict in production
+
+
+12. WHAT'S MISSING (Client Side - Member B)
+---------------------------------------------
+- Flutter Android app (client/ folder is empty in the repo)
+- SMS/WhatsApp notification interceptor
+- On-device PII redaction before sending to server
+- Risk alert UI with one-tap emergency actions
+- Sinhala/Tamil UI rendering
