@@ -29,16 +29,22 @@ void main() {
         sentSender = body['sender'] as String?;
 
         final payload = jsonEncode({
-          'is_scam': true,
-          'risk_score': 95,
-          'scam_type': 'Customs Phishing',
-          'reasons_en': ['Fake parcel notification', 'Demands OTP'],
-          'reasons_si': ['ව්‍යාජ පාර්සල් දැනුම්දීමක්'],
-          'suggested_action_en': 'Do not pay',
-          'suggested_action_si': 'ගෙවීම් නොකරන්න',
-          'url_forensics': [
-            {'url': 'http://slpost-track.xyz', 'is_suspicious': true}
-          ],
+          'gemini_analysis': {
+            'is_scam': true,
+            'risk_score': 95,
+            'scam_type': 'Customs Phishing',
+            'reasons_en': ['Fake parcel notification', 'Demands OTP'],
+            'reasons_si': ['ව්‍යාජ පාර්සල් දැනුම්දීමක්'],
+            'suggested_action_en': 'Do not pay',
+            'suggested_action_si': 'ගෙවීම් නොකරන්න',
+          },
+          'url_forensics': {
+            'found_urls': ['http://slpost-track.xyz'],
+            'resolved_urls': [],
+            'flags': [
+              {'url': 'http://slpost-track.xyz', 'reasons': ['suspicious_domain']},
+            ],
+          },
         });
 
         return http.Response.bytes(
@@ -148,14 +154,20 @@ void main() {
       final mockClient = MockClient((request) async {
         apiCallCount++;
         final payload = jsonEncode({
-          'is_scam': true,
-          'risk_score': 75,
-          'scam_type': 'Urgent Alert',
-          'reasons_en': ['Test'],
-          'reasons_si': ['පරීක්ෂණ'],
-          'suggested_action_en': 'Ignore',
-          'suggested_action_si': 'නොසලකා හරින්න',
-          'url_forensics': [],
+          'gemini_analysis': {
+            'is_scam': true,
+            'risk_score': 75,
+            'scam_type': 'Urgent Alert',
+            'reasons_en': ['Test'],
+            'reasons_si': ['පරීක්ෂණ'],
+            'suggested_action_en': 'Ignore',
+            'suggested_action_si': 'නොසලකා හරින්න',
+          },
+          'url_forensics': {
+            'found_urls': [],
+            'resolved_urls': [],
+            'flags': [],
+          },
         });
         return http.Response.bytes(
           utf8.encode(payload),

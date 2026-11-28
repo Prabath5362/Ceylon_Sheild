@@ -3,7 +3,6 @@ import 'package:flutter_tts/flutter_tts.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 import '../models/scam_alert.dart';
-import '../services/api_service.dart';
 
 /// Risk score colour thresholds.
 Color riskColor(int score) {
@@ -27,7 +26,6 @@ class _AlertDetailScreenState extends State<AlertDetailScreen> {
   bool _isReporting = false;
 
   final FlutterTts _tts = FlutterTts();
-  final ApiService _api = ApiService();
 
   @override
   void dispose() {
@@ -82,40 +80,65 @@ class _AlertDetailScreenState extends State<AlertDetailScreen> {
   }
 
   // ── Report to SLCERT ─────────────────────────────────────────────────────
+  /// Builds the report email locally and opens mailto — no API call needed.
   Future<void> _reportToSlcert() async {
     setState(() => _isReporting = true);
+
     try {
-      await _api.generateReport(
-        scamType: widget.alert.scamType,
-        sender: widget.alert.sender,
-        redactedText: widget.alert.originalText,
-        urlForensics: widget.alert.urlForensics,
+      final alert = widget.alert;
+      final forensics = alert.urlForensics;
+
+      // Build flagged URL lines
+      final flagLines = forensics.flags.map((f) {
+        final reasons = f.reasons.join(', ');
+        return '  - ${f.url}  (${reasons.isEmpty ? 'suspicious' : reasons})';
+      }).join('\n');
+
+      final foundUrlLine = forensics.foundUrls.isNotEmpty
+          ? 'Found URLs: ${forensics.foundUrls.join(', ')}'
+          : '';
+
+      final bodyText = [
+        '=== Ceylon Shield Scam Report ===',
+        '',
+        'Scam Type  : ${alert.scamType}',
+        'Sender     : ${alert.sender}',
+        'Risk Score : ${alert.riskScore}/100',
+        'Time       : ${alert.timestamp.toLocal()}',
+        '',
+        'Reasons (EN):',
+        ...alert.reasonsEn.map((r) => '  - $r'),
+        '',
+        'Suggested Action: ${alert.suggestedActionEn}',
+        '',
+        if (foundUrlLine.isNotEmpty) foundUrlLine,
+        if (flagLines.isNotEmpty) ...[
+          'Flagged URLs:',
+          flagLines,
+        ],
+        '',
+        'Redacted Message:',
+        alert.originalText,
+        '',
+        '--- Sent by Ceylon Shield (privacy-first scam protection) ---',
+      ].join('\n');
+
+      final subject = Uri.encodeComponent(
+        '[Ceylon Shield] Scam Report: ${alert.scamType} from ${alert.sender}',
       );
-    } catch (_) {
-      // Proceed to mailto regardless of API success
+      final body = Uri.encodeComponent(bodyText);
+      final uri =
+          Uri.parse('mailto:report@cert.gov.lk?subject=$subject&body=$body');
+
+      if (await canLaunchUrl(uri)) {
+        await launchUrl(uri);
+      } else if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('Could not open email client.')),
+        );
+      }
     } finally {
       if (mounted) setState(() => _isReporting = false);
-    }
-
-    final subject = Uri.encodeComponent(
-      '[Ceylon Shield] Scam Report: ${widget.alert.scamType}',
-    );
-    final body = Uri.encodeComponent(
-      'Scam Type: ${widget.alert.scamType}\n'
-      'Sender: ${widget.alert.sender}\n'
-      'Risk Score: ${widget.alert.riskScore}/100\n'
-      'Reasons: ${widget.alert.reasonsEn.join(', ')}\n'
-      'Suggested Action: ${widget.alert.suggestedActionEn}\n'
-      'Time: ${widget.alert.timestamp.toLocal()}',
-    );
-
-    final uri = Uri.parse('mailto:report@cert.gov.lk?subject=$subject&body=$body');
-    if (await canLaunchUrl(uri)) {
-      await launchUrl(uri);
-    } else if (mounted) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('Could not open email client.')),
-      );
     }
   }
 
@@ -379,7 +402,8 @@ class _AlertDetailScreenState extends State<AlertDetailScreen> {
             const SizedBox(height: 20),
 
             // ── Technical URL Forensics (collapsible) ─────────────────────
-            if (alert.urlForensics.isNotEmpty) ...[
+            if (alert.urlForensics.foundUrls.isNotEmpty ||
+                alert.urlForensics.flags.isNotEmpty) ...[
               GestureDetector(
                 onTap: () =>
                     setState(() => _forensicsExpanded = !_forensicsExpanded),
@@ -388,10 +412,11 @@ class _AlertDetailScreenState extends State<AlertDetailScreen> {
                     children: [
                       const Icon(Icons.link, color: Color(0xFF4FC3F7), size: 20),
                       const SizedBox(width: 8),
-                      const Expanded(
+                      Expanded(
                         child: Text(
-                          'Technical URL Forensics',
-                          style: TextStyle(
+                          'Technical URL Forensics'
+                          '${alert.urlForensics.flags.isNotEmpty ? "  🚩 ${alert.urlForensics.flags.length}" : ""}',
+                          style: const TextStyle(
                               color: Colors.white,
                               fontWeight: FontWeight.w600,
                               fontSize: 14),
@@ -411,32 +436,128 @@ class _AlertDetailScreenState extends State<AlertDetailScreen> {
                 _SectionCard(
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
-                    children: alert.urlForensics.map((f) {
-                      if (f is Map) {
-                        return Padding(
-                          padding: const EdgeInsets.symmetric(vertical: 4),
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: f.entries.map((e) {
-                              return Text(
-                                '${e.key}: ${e.value}',
-                                style: const TextStyle(
-                                    color: Colors.white60,
-                                    fontSize: 12,
-                                    fontFamily: 'monospace'),
-                              );
-                            }).toList(),
-                          ),
-                        );
-                      }
-                      return Text(
-                        f.toString(),
-                        style: const TextStyle(
-                            color: Colors.white60,
+                    children: [
+                      // Found URLs
+                      if (alert.urlForensics.foundUrls.isNotEmpty) ...[
+                        const Text(
+                          'Found URLs',
+                          style: TextStyle(
+                            color: Color(0xFF4FC3F7),
+                            fontWeight: FontWeight.bold,
                             fontSize: 12,
-                            fontFamily: 'monospace'),
-                      );
-                    }).toList(),
+                          ),
+                        ),
+                        const SizedBox(height: 4),
+                        ...alert.urlForensics.foundUrls.map(
+                          (u) => Padding(
+                            padding: const EdgeInsets.symmetric(vertical: 2),
+                            child: Text(
+                              u,
+                              style: const TextStyle(
+                                  color: Colors.white70,
+                                  fontSize: 12,
+                                  fontFamily: 'monospace'),
+                            ),
+                          ),
+                        ),
+                        const SizedBox(height: 10),
+                      ],
+                      // Resolved redirects
+                      if (alert.urlForensics.resolvedUrls
+                          .any((r) => r.changed)) ...[
+                        const Text(
+                          'Resolved Redirects',
+                          style: TextStyle(
+                            color: Color(0xFF4FC3F7),
+                            fontWeight: FontWeight.bold,
+                            fontSize: 12,
+                          ),
+                        ),
+                        const SizedBox(height: 4),
+                        ...alert.urlForensics.resolvedUrls
+                            .where((r) => r.changed)
+                            .map(
+                              (r) => Padding(
+                                padding: const EdgeInsets.symmetric(vertical: 2),
+                                child: Column(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  children: [
+                                    Text(
+                                      '↳ ${r.original}',
+                                      style: const TextStyle(
+                                          color: Colors.white54,
+                                          fontSize: 11,
+                                          fontFamily: 'monospace'),
+                                    ),
+                                    Text(
+                                      '  → ${r.finalUrl}',
+                                      style: const TextStyle(
+                                          color: Color(0xFFFFB300),
+                                          fontSize: 11,
+                                          fontFamily: 'monospace'),
+                                    ),
+                                  ],
+                                ),
+                              ),
+                            ),
+                        const SizedBox(height: 10),
+                      ],
+                      // Flags
+                      if (alert.urlForensics.flags.isNotEmpty) ...[
+                        const Text(
+                          'Flagged URLs',
+                          style: TextStyle(
+                            color: Color(0xFFE53935),
+                            fontWeight: FontWeight.bold,
+                            fontSize: 12,
+                          ),
+                        ),
+                        const SizedBox(height: 4),
+                        ...alert.urlForensics.flags.map(
+                          (f) => Padding(
+                            padding: const EdgeInsets.symmetric(vertical: 4),
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Text(
+                                  f.url,
+                                  style: const TextStyle(
+                                      color: Colors.white,
+                                      fontSize: 12,
+                                      fontFamily: 'monospace',
+                                      fontWeight: FontWeight.w600),
+                                ),
+                                ...f.reasons.map(
+                                  (r) => Padding(
+                                    padding: const EdgeInsets.only(left: 8, top: 2),
+                                    child: Row(
+                                      crossAxisAlignment:
+                                          CrossAxisAlignment.start,
+                                      children: [
+                                        const Text(
+                                          '• ',
+                                          style: TextStyle(
+                                              color: Color(0xFFE53935),
+                                              fontSize: 12),
+                                        ),
+                                        Expanded(
+                                          child: Text(
+                                            r,
+                                            style: const TextStyle(
+                                                color: Colors.white60,
+                                                fontSize: 11),
+                                          ),
+                                        ),
+                                      ],
+                                    ),
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                        ),
+                      ],
+                    ],
                   ),
                 ),
               const SizedBox(height: 20),

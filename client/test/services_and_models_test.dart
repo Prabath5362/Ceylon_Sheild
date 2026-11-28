@@ -10,24 +10,32 @@ import 'package:client/services/api_service.dart';
 
 void main() {
   group('ScamAlert Model Tests', () {
-    test('fromJson and toJson roundtrip preserves all fields', () {
+    test('fromJson parses nested gemini_analysis + url_forensics correctly', () {
       final jsonInput = {
-        'is_scam': true,
-        'risk_score': 95,
-        'scam_type': 'Phishing SMS',
-        'reasons_en': ['Fake bank domain', 'Urgent call to action'],
-        'reasons_si': ['ව්‍යාජ බැංකු සබැඳියක්', 'හදිසි ක්‍රියාමාර්ගයක් ඉල්ලීම'],
-        'suggested_action_en': 'Do not click the link.',
-        'suggested_action_si': 'සබැඳිය මත ක්ලික් නොකරන්න.',
-        'url_forensics': [
-          {'url': 'http://scam-bank.lk', 'suspicious': true}
-        ],
+        'gemini_analysis': {
+          'is_scam': true,
+          'risk_score': 95,
+          'scam_type': 'Phishing SMS',
+          'reasons_en': ['Fake bank domain', 'Urgent call to action'],
+          'reasons_si': ['ව්‍යාජ බැංකු සබැඳියක්', 'හදිසි ක්‍රියාමාර්ගයක් ඉල්ලීම'],
+          'suggested_action_en': 'Do not click the link.',
+          'suggested_action_si': 'සබැඳිය මත ක්ලික් නොකරන්න.',
+        },
+        'url_forensics': {
+          'found_urls': ['http://scam-bank.lk'],
+          'resolved_urls': [
+            {'original': 'http://scam-bank.lk', 'final': 'http://phish.lk', 'changed': true},
+          ],
+          'flags': [
+            {'url': 'http://scam-bank.lk', 'reasons': ['suspicious_domain', 'no_ssl']},
+          ],
+        },
         'sender': 'BOC-ALERT',
         'originalText': 'Your account is blocked. Verify at http://scam-bank.lk',
         'timestamp': '2026-11-28T12:00:00.000Z',
       };
 
-      final alert = ScamAlert.fromJson(jsonInput);
+      final alert = ScamAlert.fromJson(jsonInput, sender: 'BOC-ALERT');
 
       expect(alert.isScam, isTrue);
       expect(alert.is_scam, isTrue);
@@ -40,20 +48,86 @@ void main() {
       expect(alert.reasonsSi, ['ව්‍යාජ බැංකු සබැඳියක්', 'හදිසි ක්‍රියාමාර්ගයක් ඉල්ලීම']);
       expect(alert.suggestedActionEn, 'Do not click the link.');
       expect(alert.suggestedActionSi, 'සබැඳිය මත ක්ලික් නොකරන්න.');
-      expect(alert.urlForensics.length, 1);
+      expect(alert.urlForensics.foundUrls, ['http://scam-bank.lk']);
+      expect(alert.urlForensics.flags.length, 1);
+      expect(alert.urlForensics.flags.first.reasons, ['suspicious_domain', 'no_ssl']);
+      expect(alert.urlForensics.resolvedUrls.first.changed, isTrue);
       expect(alert.sender, 'BOC-ALERT');
       expect(alert.originalText, 'Your account is blocked. Verify at http://scam-bank.lk');
       expect(alert.timestamp.isUtc, isTrue);
+    });
 
+    test('fromJson graceful degradation: null gemini_analysis + flags => suspicious_link', () {
+      final jsonInput = {
+        'gemini_analysis': null,
+        'url_forensics': {
+          'found_urls': ['http://evil.lk'],
+          'resolved_urls': [],
+          'flags': [
+            {'url': 'http://evil.lk', 'reasons': ['new_domain']},
+          ],
+        },
+      };
+
+      final alert = ScamAlert.fromJson(jsonInput);
+
+      expect(alert.isScam, isTrue);
+      expect(alert.riskScore, 75);
+      expect(alert.scamType, 'suspicious_link');
+      expect(alert.reasonsEn.isNotEmpty, isTrue);
+    });
+
+    test('fromJson graceful degradation: null gemini_analysis + no flags => safe', () {
+      final jsonInput = {
+        'gemini_analysis': null,
+        'url_forensics': {
+          'found_urls': [],
+          'resolved_urls': [],
+          'flags': [],
+        },
+      };
+
+      final alert = ScamAlert.fromJson(jsonInput);
+
+      expect(alert.isScam, isFalse);
+      expect(alert.riskScore, 0);
+      expect(alert.scamType, 'safe');
+    });
+
+    test('toJson roundtrip preserves all fields', () {
+      final jsonInput = {
+        'gemini_analysis': {
+          'is_scam': true,
+          'risk_score': 95,
+          'scam_type': 'Phishing SMS',
+          'reasons_en': ['Fake bank domain'],
+          'reasons_si': ['ව්‍යාජ බැංකු සබැඳියක්'],
+          'suggested_action_en': 'Do not click the link.',
+          'suggested_action_si': 'සබැඳිය මත ක්ලික් නොකරන්න.',
+        },
+        'url_forensics': {
+          'found_urls': ['http://scam-bank.lk'],
+          'resolved_urls': [],
+          'flags': [
+            {'url': 'http://scam-bank.lk', 'reasons': ['suspicious']},
+          ],
+        },
+        'sender': 'BOC-ALERT',
+        'originalText': 'Your account is blocked. Verify at http://scam-bank.lk',
+        'timestamp': '2026-11-28T12:00:00.000Z',
+      };
+
+      final alert = ScamAlert.fromJson(jsonInput);
       final serialized = alert.toJson();
+
       expect(serialized['is_scam'], isTrue);
       expect(serialized['risk_score'], 95);
       expect(serialized['scam_type'], 'Phishing SMS');
-      expect(serialized['reasons_en'], ['Fake bank domain', 'Urgent call to action']);
-      expect(serialized['reasons_si'], ['ව්‍යාජ බැංකු සබැඳියක්', 'හදිසි ක්‍රියාමාර්ගයක් ඉල්ලීම']);
+      expect(serialized['reasons_en'], ['Fake bank domain']);
+      expect(serialized['reasons_si'], ['ව්‍යාජ බැංකු සබැඳියක්']);
       expect(serialized['suggested_action_en'], 'Do not click the link.');
       expect(serialized['suggested_action_si'], 'සබැඳිය මත ක්ලික් නොකරන්න.');
-      expect(serialized['url_forensics'].length, 1);
+      expect((serialized['url_forensics'] as Map)['found_urls'], ['http://scam-bank.lk']);
       expect(serialized['sender'], 'BOC-ALERT');
       expect(serialized['originalText'], 'Your account is blocked. Verify at http://scam-bank.lk');
       expect(serialized['timestamp'], isNotEmpty);
@@ -159,15 +233,22 @@ void main() {
         expect(body['text'], 'Suspicious text');
         expect(body['sender'], 'ALERT');
 
+        // Backend response uses nested gemini_analysis
         final payload = jsonEncode({
-          'is_scam': true,
-          'risk_score': 90,
-          'scam_type': 'Urgent Banking Scam',
-          'reasons_en': ['Fake alert'],
-          'reasons_si': ['ව්‍යාජ දැනුම්දීමක්'],
-          'suggested_action_en': 'Ignore',
-          'suggested_action_si': 'නොසලකා හරින්න',
-          'url_forensics': [],
+          'gemini_analysis': {
+            'is_scam': true,
+            'risk_score': 90,
+            'scam_type': 'Urgent Banking Scam',
+            'reasons_en': ['Fake alert'],
+            'reasons_si': ['ව්‍යාජ දැනුම්දීමක්'],
+            'suggested_action_en': 'Ignore',
+            'suggested_action_si': 'නොසලකා හරින්න',
+          },
+          'url_forensics': {
+            'found_urls': [],
+            'resolved_urls': [],
+            'flags': [],
+          },
         });
 
         return http.Response.bytes(
@@ -197,15 +278,17 @@ void main() {
         expect(request.method, 'POST');
         expect(request.headers['content-type'], contains('multipart/form-data'));
 
+        // Image responses only return gemini_analysis — no url_forensics
         final payload = jsonEncode({
-          'is_scam': true,
-          'risk_score': 85,
-          'scam_type': 'Lottery Scam',
-          'reasons_en': ['Fake lottery certificate'],
-          'reasons_si': ['ව්‍යාජ ලොතරැයි සහතිකය'],
-          'suggested_action_en': 'Do not contact',
-          'suggested_action_si': 'සම්බන්ධ නොවන්න',
-          'url_forensics': [],
+          'gemini_analysis': {
+            'is_scam': true,
+            'risk_score': 85,
+            'scam_type': 'Lottery Scam',
+            'reasons_en': ['Fake lottery certificate'],
+            'reasons_si': ['ව්‍යාජ ලොතරැයි සහතිකය'],
+            'suggested_action_en': 'Do not contact',
+            'suggested_action_si': 'සම්බන්ධ නොවන්න',
+          },
         });
 
         return http.Response.bytes(
@@ -220,42 +303,12 @@ void main() {
       expect(result.isScam, isTrue);
       expect(result.riskScore, 85);
       expect(result.scamType, 'Lottery Scam');
+      // Image responses have no url_forensics — should degrade to empty
+      expect(result.urlForensics.foundUrls, isEmpty);
 
       // Cleanup
       testFile.deleteSync();
       tempDir.deleteSync();
-    });
-
-    test('generateReport sends report data to /api/generate-report', () async {
-      final mockClient = MockClient((request) async {
-        expect(request.url.path, '/api/generate-report');
-        expect(request.method, 'POST');
-        final body = jsonDecode(request.body) as Map<String, dynamic>;
-        expect(body['scamType'], 'Phishing');
-        expect(body['sender'], 'FakeSender');
-        expect(body['redactedText'], 'Redacted [PHONE_REDACTED]');
-        expect(body['urlForensics'], isEmpty);
-
-        return http.Response(
-          jsonEncode({
-            'reportId': 'REP-12345',
-            'status': 'submitted',
-          }),
-          200,
-          headers: {'content-type': 'application/json'},
-        );
-      });
-
-      final api = ApiService(client: mockClient);
-      final report = await api.generateReport(
-        scamType: 'Phishing',
-        sender: 'FakeSender',
-        redactedText: 'Redacted [PHONE_REDACTED]',
-        urlForensics: [],
-      );
-
-      expect(report['reportId'], 'REP-12345');
-      expect(report['status'], 'submitted');
     });
   });
 }

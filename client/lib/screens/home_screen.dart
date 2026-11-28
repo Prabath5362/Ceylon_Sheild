@@ -81,13 +81,16 @@ class _HomeScreenState extends State<HomeScreen> {
           suggestedActionEn: 'Do not click links or pay. Contact SL Post directly.',
           suggestedActionSi:
               'සබැඳි ක්ලික් නොකරන්න හෝ ගෙවීම් නොකරන්න. ශ්‍රී ලංකා තැපෑල ත් සෘජුව සම්බන්ධ වන්න.',
-          urlForensics: [
-            {
-              'url': 'http://slpost-track.xyz',
-              'suspicious': true,
-              'flags': ['domain_registered_today', 'no_ssl'],
-            }
-          ],
+          urlForensics: UrlForensics(
+            foundUrls: ['http://slpost-track.xyz'],
+            resolvedUrls: [],
+            flags: [
+              UrlFlag(
+                url: 'http://slpost-track.xyz',
+                reasons: ['domain_registered_today', 'no_ssl'],
+              ),
+            ],
+          ),
           sender: 'SL-POST',
           originalText:
               'SL Post: Your parcel is held at customs. Pay Rs.250 with OTP 482910 at http://slpost-track.xyz',
