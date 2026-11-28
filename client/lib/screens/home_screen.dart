@@ -13,7 +13,7 @@ class HomeScreen extends StatefulWidget {
   State<HomeScreen> createState() => _HomeScreenState();
 }
 
-class _HomeScreenState extends State<HomeScreen> {
+class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
   final ScamMonitorService _monitor = ScamMonitorService();
 
   bool _permissionGranted = false;
@@ -24,12 +24,30 @@ class _HomeScreenState extends State<HomeScreen> {
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     _refreshPermissionStatus();
   }
 
+  @override
+  void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    super.dispose();
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed) {
+      _refreshPermissionStatus();
+    }
+  }
+
   Future<void> _refreshPermissionStatus() async {
+    if (!mounted) return;
     setState(() => _isCheckingPermission = true);
     final granted = await _monitor.isPermissionGranted();
+    if (granted && !_monitor.isListening) {
+      await _monitor.startListening();
+    }
     if (mounted) {
       setState(() {
         _permissionGranted = granted;
@@ -42,9 +60,31 @@ class _HomeScreenState extends State<HomeScreen> {
   Future<void> _enablePermission() async {
     await _monitor.requestNotificationPermission();
     await _refreshPermissionStatus();
-    if (_permissionGranted && !_isListening) {
-      await _monitor.startListening();
-      if (mounted) setState(() => _isListening = true);
+    if (!mounted) return;
+
+    if (_permissionGranted && _isListening) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          backgroundColor: Color(0xFF1B5E20),
+          content: Text('Notification Listener active! Ceylon Shield is monitoring.'),
+          duration: Duration(seconds: 3),
+        ),
+      );
+    } else {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          backgroundColor: const Color(0xFFB71C1C),
+          content: const Text(
+            'Notification access not enabled. Tap "Grant Permission" anytime to open settings.',
+          ),
+          action: SnackBarAction(
+            label: 'Open Settings',
+            textColor: Colors.white,
+            onPressed: () => _monitor.requestNotificationPermission(),
+          ),
+          duration: const Duration(seconds: 4),
+        ),
+      );
     }
   }
 
@@ -309,25 +349,35 @@ class _ProtectionStatusCard extends StatelessWidget {
               ),
             ],
           ),
-          if (!permissionGranted) ...[
-            const SizedBox(height: 16),
-            SizedBox(
-              width: double.infinity,
-              child: ElevatedButton.icon(
-                onPressed: onEnable,
-                icon: const Icon(Icons.notifications_active, size: 18),
-                label: const Text('Enable Notification Listener'),
-                style: ElevatedButton.styleFrom(
-                  backgroundColor: const Color(0xFF4FC3F7),
-                  foregroundColor: const Color(0xFF0A1628),
-                  padding: const EdgeInsets.symmetric(vertical: 12),
-                  shape: RoundedRectangleBorder(
-                    borderRadius: BorderRadius.circular(10),
-                  ),
+          const SizedBox(height: 16),
+          SizedBox(
+            width: double.infinity,
+            child: ElevatedButton.icon(
+              onPressed: onEnable,
+              icon: Icon(
+                active ? Icons.check_circle : Icons.notifications_active,
+                size: 18,
+              ),
+              label: Text(
+                active
+                    ? 'Permission Granted (Tap to Re-configure)'
+                    : 'Grant Notification Listener Permission',
+              ),
+              style: ElevatedButton.styleFrom(
+                backgroundColor:
+                    active ? const Color(0xFF1B5E20) : const Color(0xFF4FC3F7),
+                foregroundColor:
+                    active ? Colors.white : const Color(0xFF0A1628),
+                padding: const EdgeInsets.symmetric(vertical: 12),
+                shape: RoundedRectangleBorder(
+                  borderRadius: BorderRadius.circular(10),
+                  side: active
+                      ? const BorderSide(color: Color(0xFF43A047), width: 1.2)
+                      : BorderSide.none,
                 ),
               ),
             ),
-          ],
+          ),
         ],
       ),
     );
